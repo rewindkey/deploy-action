@@ -1,0 +1,97 @@
+name: Rewindkey deploy
+description: Build and deploy a Rewindkey app from GitHub Actions with no stored secret
+author: Rewindkey
+inputs:
+  app:
+    description: The app this repository deploys, named by its Production deployment
+    required: true
+  team:
+    description: The Rewindkey team id (the trust shows it)
+    required: true
+  server:
+    description: The Rewindkey API address
+    required: false
+    default: https://api.rewindkey.com
+  cli-version:
+    description: The rewindkey CLI version to install
+    required: false
+    default: "1.0.0"
+  cli-base-url:
+    description: Where the CLI release and its SHA-256 are downloaded from
+    required: false
+    default: https://releases.rewindkey.com/cli
+  node-version:
+    description: Node version for a TypeScript app
+    required: false
+    default: "22"
+outputs:
+  mode:
+    description: deploy, comment, preview-end or skipped
+    value: ${{ steps.guard.outputs.mode }}
+  branch:
+    description: The branch pushed, commented for or deleted, when the mode is deploy, comment or preview-end
+    value: ${{ steps.guard.outputs.branch }}
+  pr:
+    description: The pull request's number, when the mode is comment
+    value: ${{ steps.guard.outputs.pr }}
+  preview:
+    description: "true when the server said the run has no preview (a branch of no pattern), so nothing was deployed or ended"
+    value: ${{ steps.exchange.outputs.nokey == 'true' && 'false' || 'true' }}
+runs:
+  using: composite
+  steps:
+    - id: guard
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" guard
+    - id: exchange
+      if: steps.guard.outputs.mode != 'skipped'
+      shell: bash
+      env:
+        REWINDKEY_SERVER: ${{ inputs.server }}
+        REWINDKEY_TEAM: ${{ inputs.team }}
+        REWINDKEY_APP: ${{ inputs.app }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" exchange
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+    - if: steps.guard.outputs.mode != 'skipped' && steps.exchange.outputs.nokey != 'true'
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+        CLI_BASE_URL: ${{ inputs.cli-base-url }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/install-cli.sh"
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('package-lock.json') != ''
+      shell: bash
+      run: npm ci
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('Cargo.lock') != ''
+      shell: bash
+      run: rustup target add wasm32-wasip1
+    - id: deploy
+      if: (steps.guard.outputs.mode == 'deploy' || steps.guard.outputs.mode == 'preview-end') && steps.exchange.outputs.nokey != 'true'
+      shell: bash
+      env:
+        REWINDKEY_SERVER: ${{ inputs.server }}
+        MODE: ${{ steps.guard.outputs.mode }}
+        BRANCH: ${{ steps.guard.outputs.branch }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" deploy
+    - if: always() && steps.exchange.outcome == 'success' && (steps.guard.outputs.mode == 'comment' || (steps.guard.outputs.mode == 'deploy' && steps.deploy.outcome == 'success'))
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        REWINDKEY_SERVER: ${{ inputs.server }}
+        BRANCH: ${{ steps.guard.outputs.branch }}
+        PR: ${{ steps.guard.outputs.pr }}
+        NO_PREVIEW_KEY: ${{ steps.exchange.outputs.nokey }}
+        COMMIT: ${{ steps.guard.outputs.commit }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" comment
+    - if: always() && steps.guard.outputs.mode == 'deploy' && steps.deploy.outcome != 'skipped'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+        MODE: ${{ steps.guard.outputs.mode }}
+        BRANCH: ${{ steps.guard.outputs.branch }}
+        REWINDKEY_SERVER: ${{ inputs.server }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs" status

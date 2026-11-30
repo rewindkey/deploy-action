@@ -1,0 +1,51 @@
+# rewindkey/deploy-action
+
+Builds and deploys a Rewindkey app from GitHub Actions, with no stored secret.
+
+The action trades the workflow's GitHub identity token for a Rewindkey key that lives 15 minutes and
+reaches only the deployment your trust allows, then deploys with the `rewindkey` command line. It uses
+no third-party actions.
+
+```yaml
+- uses: actions/checkout@<commit id>
+- uses: rewindkey/deploy-action@v1
+  with:
+    app: shop
+    team: acct-1234
+```
+
+`rewindkey repository setup` opens a pull request that adds the whole workflow for you. The job needs
+these permissions: `id-token: write` (the token exchange), `statuses: write` (the commit status
+`Rewindkey preview`), `pull-requests: write` (the preview's comment) and `contents: read`.
+
+| Event | What happens |
+|---|---|
+| `push` of a branch | `rewindkey deploy`. Your `rewindkey.toml` decides where the branch goes: the production branch deploys to Production, a branch of the preview pattern to its preview, and any other branch deploys nothing (the step ends green with a notice). After a deploy, the preview's comment is written on every open pull request from that branch |
+| `pull_request` `opened`, `reopened`, `ready_for_review` (from this repository) | writes the comment for the head branch's preview, or says the branch has no preview. Deploys nothing: the push already did |
+| `pull_request` `closed`, `synchronize`, any other action | nothing; a preview ends when its branch is deleted |
+| `delete` of a branch | ends that branch's preview, if it has one |
+| a pull request from a fork, any other event | skipped with a notice |
+| `pull_request_target` with a head from another repository | refused, no key |
+
+Trigger the workflow on `push` (all branches), `pull_request` (`opened`, `reopened`,
+`ready_for_review`) and `delete`.
+
+## Inputs
+
+| Input | Meaning |
+|---|---|
+| `app` | the app to deploy (required) |
+| `team` | your Rewindkey team (required) |
+| `server` | the Rewindkey API, default `https://api.rewindkey.com` |
+| `cli-version`, `cli-base-url` | which command-line release to install; its SHA-256 is verified before anything runs |
+| `node-version` | the Node version for building a TypeScript app |
+
+## Before the first run
+
+A person with the right to do so adds the trust that lets this repository's workflow deploy:
+`rewindkey ci trust github <owner>/<repository> --app <app>`, or ask Claude to propose it and approve
+it in your browser. Without it the token exchange is refused and the step says so.
+
+## Tests
+
+`npm test` runs the action's steps against a local stub server and a stub GitHub, with no network.
