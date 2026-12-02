@@ -51,7 +51,7 @@ const base = { GITHUB_REPOSITORY: "acme/shop" };
 test("a push to any branch is a deploy, which the command line maps; a ref that is not a branch is skipped with a notice", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ev-"));
   const e = event(dir, { repository: { default_branch: "main" } });
-  for (const [ref, branch] of [["refs/heads/main", "main"], ["refs/heads/preview/api", "preview/api"], ["refs/heads/feature", "feature"], ["refs/heads/rewindkey/setup", "rewindkey/setup"], ["refs/heads/preview/take-pay", "preview/take-pay"], ["refs/heads/rewindkey/ws-pay", "rewindkey/ws-pay"]]) {
+  for (const [ref, branch] of [["refs/heads/main", "main"], ["refs/heads/preview/api", "preview/api"], ["refs/heads/feature", "feature"], ["refs/heads/preview/take-pay", "preview/take-pay"], ["refs/heads/rewindkey/ws-pay", "rewindkey/ws-pay"]]) {
     const r = await step("guard", { ...base, GITHUB_EVENT_NAME: "push", GITHUB_REF: ref, GITHUB_EVENT_PATH: e });
     assert.equal(r.output, `mode=deploy\nbranch=${branch}\npr=\ncommit=\n`, ref);
   }
@@ -60,6 +60,29 @@ test("a push to any branch is a deploy, which the command line maps; a ref that 
     assert.match(r.output, /mode=skipped/, ref);
     assert.match(r.out, /::notice::/, ref);
   }
+});
+
+test("the set-up branch is skipped green with a notice: its push, its pull request in every shape, and its deletion", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ev-"));
+  const push = await step("guard", { ...base, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/rewindkey/setup", GITHUB_EVENT_PATH: event(dir, {}) });
+  assert.equal(push.code, 0, push.out);
+  assert.match(push.output, /mode=skipped\nbranch=\npr=\ncommit=\n/);
+  assert.match(push.out, /::notice::the set-up branch rewindkey\/setup/);
+  for (const [name, action] of [["pull_request", "opened"], ["pull_request", "reopened"], ["pull_request", "ready_for_review"], ["pull_request_target", "opened"]]) {
+    const r = await step("guard", { ...base, GITHUB_EVENT_NAME: name, GITHUB_REF: "refs/pull/7/merge", GITHUB_EVENT_PATH: pullRequest(dir, action, "acme/shop", "rewindkey/setup") });
+    assert.equal(r.code, 0, `${name} ${action}: ${r.out}`);
+    assert.match(r.output, /mode=skipped/, `${name} ${action}`);
+    assert.match(r.out, /::notice::the set-up branch/, `${name} ${action}`);
+  }
+  const gone = await step("guard", { ...base, GITHUB_EVENT_NAME: "delete", GITHUB_REF: "refs/heads/main", GITHUB_EVENT_PATH: event(dir, { ref: "rewindkey/setup", ref_type: "branch" }) });
+  assert.match(gone.output, /mode=skipped/);
+  // Another branch under the same prefix is an ordinary branch.
+  const other = await step("guard", { ...base, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/rewindkey/setup-2", GITHUB_EVENT_PATH: event(dir, {}) });
+  assert.match(other.output, /mode=deploy/);
+  // A fork's pull request from a branch of that name is still the fork's, and a foreign
+  // pull_request_target is still refused.
+  const fork = await step("guard", { ...base, GITHUB_EVENT_NAME: "pull_request_target", GITHUB_REF: "refs/pull/7/merge", GITHUB_EVENT_PATH: pullRequest(dir, "opened", "stranger/shop", "rewindkey/setup") });
+  assert.equal(fork.code, 1);
 });
 
 test("pull_request_target with a head from another repository is refused", async () => {

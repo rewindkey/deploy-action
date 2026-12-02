@@ -64,7 +64,7 @@ runs:
       shell: bash
       # A project pushed without a local install (the `rewindkey init` templates carry no lockfile).
       run: npm install --no-audit --no-fund
-    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('Cargo.lock') != ''
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('Cargo.toml') != ''
       shell: bash
       run: rustup target add wasm32-wasip1
     - id: deploy
