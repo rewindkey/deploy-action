@@ -13,13 +13,9 @@ inputs:
     required: false
     default: https://api.rewindkey.com
   cli-version:
-    description: The rewindkey CLI version to install
+    description: The rewindkey CLI version to install (for example 1.2.3), or latest. The release is verified against its signature before anything runs
     required: false
-    default: "1.0.0"
-  cli-base-url:
-    description: Where the CLI release and its SHA-256 are downloaded from
-    required: false
-    default: https://releases.rewindkey.com/cli
+    default: latest
   node-version:
     description: Node version for a TypeScript app
     required: false
@@ -60,7 +56,6 @@ runs:
       shell: bash
       env:
         CLI_VERSION: ${{ inputs.cli-version }}
-        CLI_BASE_URL: ${{ inputs.cli-base-url }}
       run: bash "$GITHUB_ACTION_PATH/scripts/install-cli.sh"
     - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('package-lock.json') != ''
       shell: bash

@@ -37,7 +37,7 @@ Trigger the workflow on `push` (all branches), `pull_request` (`opened`, `reopen
 | `app` | the app to deploy (required) |
 | `team` | your Rewindkey team (required) |
 | `server` | the Rewindkey API, default `https://api.rewindkey.com` |
-| `cli-version`, `cli-base-url` | which command-line release to install; its SHA-256 is verified before anything runs |
+| `cli-version` | which command-line release to install (`latest` by default, or a version such as `1.2.3`); its signature and SHA-256 are verified before anything runs |
 | `node-version` | the Node version for building a TypeScript app |
 
 ## Before the first run

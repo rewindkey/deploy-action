@@ -512,14 +512,6 @@ test("the status of a branch deploy names the branch", async () => {
   }
 });
 
-test("the CLI install script refuses a download whose checksum differs and a non-https address", () => {
-  const script = fileURLToPath(new URL("../scripts/install-cli.sh", import.meta.url));
-  const plain = spawnSync("bash", [script], { env: { PATH: process.env.PATH, CLI_VERSION: "1.0.0", CLI_BASE_URL: "http://x.example" }, encoding: "utf8" });
-  assert.notEqual(plain.status, 0);
-  assert.match(plain.stdout, /must be https/);
-  assert.ok(existsSync(script));
-});
-
 test("a pull request whose run got no preview key is told so with no command run; a push writes nothing", async () => {
   const github = await listen((req, res) => {
     res.setHeader("content-type", "application/json");
