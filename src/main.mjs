@@ -1,13 +1,27 @@
 #!/usr/bin/env node
-// The steps of rewindkey/deploy-action that are not a shell line: guard, exchange, deploy, status.
+// The steps of rewindkey/deploy-action that are not a shell line: guard, exchange, deploy, comment, status; and summary, which the check action uses.
 import { appendFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { guard, Refusal } from "./guard.mjs";
 import { exchange } from "./exchange.mjs";
 import { statusBody } from "./status.mjs";
+import { summary } from "./summary.mjs";
 import { commentOf, noPreview, openPullRequests, upsertComment } from "./comment.mjs";
 
 const env = process.env;
+
+/**
+ * The variables with which a child could ask GitHub for an identity token: the CLI never needs
+ * them (the exchange step is the only one that does), so no child of this action gets them.
+ */
+const IDENTITY_TOKEN_VARIABLES = ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"];
+
+function withoutIdentityToken(environment) {
+  const kept = { ...environment };
+  for (const name of IDENTITY_TOKEN_VARIABLES) delete kept[name];
+  return kept;
+}
+
 const mask = (value) => console.log(`::add-mask::${value}`);
 
 function output(name, value) {
@@ -44,7 +58,7 @@ function asPushOf(branch) {
 /** Runs the CLI; with [capture] its standard output is returned too, and its standard error always is. */
 function cli(args, { capture = false, environment = env } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(env.REWINDKEY_CLI ?? "rewindkey", args, { stdio: ["ignore", capture ? "pipe" : "inherit", "pipe"], env: environment });
+    const child = spawn(env.REWINDKEY_CLI ?? "rewindkey", args, { stdio: ["ignore", capture ? "pipe" : "inherit", "pipe"], env: withoutIdentityToken(environment) });
     let out = "";
     let err = "";
     child.stdout?.on("data", (c) => (out += c));
@@ -90,8 +104,10 @@ async function run(step) {
         console.log(`::notice::${sentence || "this branch has no preview"}`);
         return 0;
       }
-      if (!env.GITHUB_ENV) throw new Refusal("no GITHUB_ENV to hand the key to the next steps");
-      appendFileSync(env.GITHUB_ENV, `REWINDKEY_TOKEN=${key}\n`);
+      // The key is a masked step output that action.yml gives to the deploy and comment steps only.
+      // It is never written to GITHUB_ENV: that would put it in the environment of every later
+      // step of the job (finding WF-F1). exchange() has already checked it has no line break.
+      output("key", key);
       return 0;
     }
     case "deploy": {
@@ -102,6 +118,8 @@ async function run(step) {
       // A branch that maps to no environment is not a failure: the push simply deploys nothing.
       if (ran.code === 2 && refusedWith(ran.err, "no_environment")) {
         console.log(`::notice::branch ${env.BRANCH} maps to no environment, so nothing was deployed`);
+        // The status step says so too, so a successful run is never read as a deploy (finding WF-F7).
+        output("noenvironment", "true");
         return 0;
       }
       // A deleted branch with no preview, or one that is not a preview branch, has nothing to end.
@@ -153,6 +171,11 @@ async function run(step) {
       } catch (e) {
         console.log(`::warning::the preview's comment was not written (${e instanceof Error ? e.message : "failed"})`);
       }
+      return 0;
+    }
+    case "summary": {
+      // The check action's job summary: one line per step that ran.
+      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary(env));
       return 0;
     }
     case "status": {

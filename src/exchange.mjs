@@ -1,5 +1,5 @@
-// Exchanges GitHub's identity token for a short-lived Rewindkey key (grant "federate"). No stored secret: the key is never written anywhere but the job's own
-// environment file, and both tokens are masked before they are used.
+// Exchanges GitHub's identity token for a short-lived Rewindkey key (grant "federate"). No stored secret: the key is returned to
+// main.mjs, which writes it as a masked step output for the deploy steps only, and both tokens are masked before they are used.
 import { Refusal } from "./guard.mjs";
 
 const TOKEN = /^[A-Za-z0-9._~+/=-]{8,4096}$/;

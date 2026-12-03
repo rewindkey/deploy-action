@@ -1,0 +1,88 @@
+name: Rewindkey check
+description: Run a project's own checks (typecheck, build and test scripts, or cargo check and cargo test) before a deploy. Asks for no identity token and deploys nothing
+author: Rewindkey
+inputs:
+  cli-version:
+    description: The rewindkey CLI version to install (for example 1.2.3), or latest. A build script may call `rewindkey build`; the release is verified against its signature before anything runs
+    required: false
+    default: latest
+  node-version:
+    description: Node version for a TypeScript app
+    required: false
+    default: "22"
+runs:
+  using: composite
+  steps:
+    # No step here holds a key or can get one: the job asks for `contents: read` only, and every
+    # step that runs the project's code also runs without the identity-token variables, so a
+    # workflow that gives this job `id-token: write` by mistake still gives them nothing.
+    - if: hashFiles('package.json') != ''
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+    - name: install
+      id: install
+      if: hashFiles('package.json') != '' && hashFiles('package-lock.json') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm ci
+    - name: install
+      id: install-without-lockfile
+      if: hashFiles('package.json') != '' && hashFiles('package-lock.json') == ''
+      shell: bash
+      # A project pushed without a local install (the `rewindkey init` templates carry no lockfile).
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm install --no-audit --no-fund
+    - name: install rewindkey
+      id: cli
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+      # The one CLI install of this job, with the deploy action's own verified script. Nothing is
+      # exchanged here, so no key exists.
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash "$GITHUB_ACTION_PATH/../scripts/install-cli.sh"
+    - name: typecheck
+      id: typecheck
+      if: hashFiles('package.json') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm run --if-present typecheck
+    - name: build
+      id: build
+      if: hashFiles('package.json') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm run --if-present build
+    - name: test
+      id: test
+      if: hashFiles('package.json') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm run --if-present test
+    - name: cargo check
+      id: cargo-check
+      if: hashFiles('Cargo.toml') != ''
+      shell: bash
+      run: |
+        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN rustup target add wasm32-wasip1
+        locked=""
+        if [ -f Cargo.lock ]; then locked="--locked"; fi
+        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN cargo check --target wasm32-wasip1 --all-targets $locked
+    - name: cargo test
+      id: cargo-test
+      if: hashFiles('Cargo.toml') != ''
+      shell: bash
+      # On the runner's own target: the starters are `rlib` as well as `cdylib`.
+      run: |
+        locked=""
+        if [ -f Cargo.lock ]; then locked="--locked"; fi
+        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN cargo test $locked
+    # One line per step in the job summary; the step names above are fixed so the log tool can
+    # name the failing one (docs/workflow/ spec-1 section 3).
+    - if: always()
+      shell: bash
+      env:
+        INSTALL: ${{ steps.install.outcome }}
+        INSTALL_WITHOUT_LOCKFILE: ${{ steps.install-without-lockfile.outcome }}
+        TYPECHECK: ${{ steps.typecheck.outcome }}
+        BUILD: ${{ steps.build.outcome }}
+        TEST: ${{ steps.test.outcome }}
+        CARGO_CHECK: ${{ steps.cargo-check.outcome }}
+        CARGO_TEST: ${{ steps.cargo-test.outcome }}
+      run: node "$GITHUB_ACTION_PATH/../src/main.mjs" summary

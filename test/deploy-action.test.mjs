@@ -178,11 +178,13 @@ test("the exchange asks GitHub for the audience of the team, trades it for a key
     // The server got the federate grant and nothing else.
     assert.equal(server.calls[0].url, "/admin/v1/token");
     assert.deepEqual(JSON.parse(server.calls[0].body), { grant: "federate", team: "acct-1", subjectToken: "github.identity.token-abc123", app: "shop" });
-    // Everything secret is masked, and the key reaches only the job's environment file.
+    // Everything secret is masked, and the key is a step output for the deploy steps, never a line
+    // of the job's environment file (finding WF-F1).
     for (const secret of ["request-token-xyz", "github.identity.token-abc123", "rwk_federated_key_0123456789"]) {
       assert.ok(r.out.includes(`::add-mask::${secret}`), secret);
     }
-    assert.equal(r.envFile, "REWINDKEY_TOKEN=rwk_federated_key_0123456789\n");
+    assert.equal(r.output, "key=rwk_federated_key_0123456789\n");
+    assert.equal(r.envFile, "");
     assert.ok(!r.out.includes("REWINDKEY_TOKEN"));
   } finally {
     github.server.close();
@@ -293,6 +295,7 @@ test("a key or a token that could inject into the environment file is refused", 
     });
     assert.equal(r.code, 1);
     assert.equal(r.envFile, "");
+    assert.equal(r.output, "");
   } finally {
     github.server.close();
     server.server.close();
