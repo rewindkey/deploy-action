@@ -2,6 +2,7 @@
 // The steps of rewindkey/deploy-action that are not a shell line: guard, exchange, deploy, comment, status; and summary, which the check action uses.
 import { appendFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { guard, Refusal } from "./guard.mjs";
 import { exchange } from "./exchange.mjs";
 import { statusBody } from "./status.mjs";
@@ -57,8 +58,12 @@ function asPushOf(branch) {
 
 /** Runs the CLI; with [capture] its standard output is returned too, and its standard error always is. */
 function cli(args, { capture = false, environment = env } = {}) {
+  // Started by the absolute path the action fixed before any install script ran, never found
+  // through PATH, which a dependency's install script can have changed (finding WF-F8).
+  const program = env.REWINDKEY_CLI ?? "";
+  if (!isAbsolute(program)) throw new Refusal("the rewindkey command is not given by an absolute path");
   return new Promise((resolve) => {
-    const child = spawn(env.REWINDKEY_CLI ?? "rewindkey", args, { stdio: ["ignore", capture ? "pipe" : "inherit", "pipe"], env: withoutIdentityToken(environment) });
+    const child = spawn(program, args, { stdio: ["ignore", capture ? "pipe" : "inherit", "pipe"], env: withoutIdentityToken(environment) });
     let out = "";
     let err = "";
     child.stdout?.on("data", (c) => (out += c));

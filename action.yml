@@ -39,29 +39,10 @@ runs:
     - id: guard
       shell: bash
       run: node "$GITHUB_ACTION_PATH/src/main.mjs" guard
-    # Everything that runs the project's code or its dependencies' install scripts comes before the
-    # exchange, so no key exists while it runs, and it runs without GitHub's identity-token
-    # variables, so it cannot ask for one (finding WF-F1).
-    - if: steps.guard.outputs.mode == 'deploy'
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-      with:
-        node-version: ${{ inputs.node-version }}
-        cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
-    - if: steps.guard.outputs.mode != 'skipped'
-      shell: bash
-      env:
-        CLI_VERSION: ${{ inputs.cli-version }}
-      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash "$GITHUB_ACTION_PATH/scripts/install-cli.sh"
-    - if: steps.guard.outputs.mode == 'deploy' && hashFiles('package-lock.json') != ''
-      shell: bash
-      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm ci
-    - if: steps.guard.outputs.mode == 'deploy' && hashFiles('package.json') != '' && hashFiles('package-lock.json') == ''
-      shell: bash
-      # A project pushed without a local install (the `rewindkey init` templates carry no lockfile).
-      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm install --no-audit --no-fund
-    - if: steps.guard.outputs.mode == 'deploy' && hashFiles('Cargo.toml') != ''
-      shell: bash
-      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN rustup target add wasm32-wasip1
+    # The exchange comes first, before the project's code or any dependency's install script has
+    # run in this job, so the request for GitHub's identity token cannot be redirected through
+    # GITHUB_ENV (finding WF-F8), and a branch with no preview stops before the installs. The key is
+    # a masked step output, never GITHUB_ENV (WF-F1).
     - id: exchange
       if: steps.guard.outputs.mode != 'skipped'
       shell: bash
@@ -70,6 +51,34 @@ runs:
         REWINDKEY_TEAM: ${{ inputs.team }}
         REWINDKEY_APP: ${{ inputs.app }}
       run: node "$GITHUB_ACTION_PATH/src/main.mjs" exchange
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+    # The path of node is fixed here, before any install script runs, because a script can put a
+    # directory of its own in front of PATH (GITHUB_PATH); the steps that hold the key start node and
+    # the CLI by these absolute paths and never look either up again (WF-F8).
+    - id: pin
+      if: steps.guard.outputs.mode != 'skipped'
+      shell: bash
+      run: echo "node=$(command -v node)" >> "$GITHUB_OUTPUT"
+    # The CLI goes to ${{ runner.temp }}/rewindkey-cli/unpacked, a directory this action decides.
+    - if: steps.guard.outputs.mode != 'skipped' && steps.exchange.outputs.nokey != 'true'
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash "$GITHUB_ACTION_PATH/scripts/install-cli.sh"
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('package-lock.json') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm ci
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('package.json') != '' && hashFiles('package-lock.json') == ''
+      shell: bash
+      # A project pushed without a local install (the `rewindkey init` templates carry no lockfile).
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm install --no-audit --no-fund
+    - if: steps.guard.outputs.mode == 'deploy' && steps.exchange.outputs.nokey != 'true' && hashFiles('Cargo.toml') != ''
+      shell: bash
+      run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN rustup target add wasm32-wasip1
     # The key goes to the two steps that run only the CLI, as a step output, never GITHUB_ENV.
     - id: deploy
       if: (steps.guard.outputs.mode == 'deploy' || steps.guard.outputs.mode == 'preview-end') && steps.exchange.outputs.nokey != 'true'
@@ -77,27 +86,38 @@ runs:
       env:
         REWINDKEY_SERVER: ${{ inputs.server }}
         REWINDKEY_TOKEN: ${{ steps.exchange.outputs.key }}
+        NODE: ${{ steps.pin.outputs.node }}
+        ACTION_PATH: ${{ github.action_path }}
+        REWINDKEY_CLI: ${{ runner.temp }}/rewindkey-cli/unpacked/rewindkey
         MODE: ${{ steps.guard.outputs.mode }}
         BRANCH: ${{ steps.guard.outputs.branch }}
-      run: node "$GITHUB_ACTION_PATH/src/main.mjs" deploy
+      run: |
+        "$NODE" "$ACTION_PATH/src/main.mjs" deploy
     - if: always() && steps.exchange.outcome == 'success' && (steps.guard.outputs.mode == 'comment' || (steps.guard.outputs.mode == 'deploy' && steps.deploy.outcome == 'success'))
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
         REWINDKEY_SERVER: ${{ inputs.server }}
         REWINDKEY_TOKEN: ${{ steps.exchange.outputs.key }}
+        NODE: ${{ steps.pin.outputs.node }}
+        ACTION_PATH: ${{ github.action_path }}
+        REWINDKEY_CLI: ${{ runner.temp }}/rewindkey-cli/unpacked/rewindkey
         BRANCH: ${{ steps.guard.outputs.branch }}
         PR: ${{ steps.guard.outputs.pr }}
         NO_PREVIEW_KEY: ${{ steps.exchange.outputs.nokey }}
         COMMIT: ${{ steps.guard.outputs.commit }}
-      run: node "$GITHUB_ACTION_PATH/src/main.mjs" comment
+      run: |
+        "$NODE" "$ACTION_PATH/src/main.mjs" comment
     - if: always() && steps.guard.outputs.mode == 'deploy' && steps.deploy.outcome != 'skipped'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        NODE: ${{ steps.pin.outputs.node }}
+        ACTION_PATH: ${{ github.action_path }}
         DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
         NO_ENVIRONMENT: ${{ steps.deploy.outputs.noenvironment }}
         MODE: ${{ steps.guard.outputs.mode }}
         BRANCH: ${{ steps.guard.outputs.branch }}
         REWINDKEY_SERVER: ${{ inputs.server }}
-      run: node "$GITHUB_ACTION_PATH/src/main.mjs" status
+      run: |
+        "$NODE" "$ACTION_PATH/src/main.mjs" status

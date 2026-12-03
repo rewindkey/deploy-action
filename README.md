@@ -18,11 +18,21 @@ no third-party actions.
 these permissions: `id-token: write` (the token exchange), `statuses: write` (the commit status
 `Rewindkey preview`), `pull-requests: write` (the preview's comment) and `contents: read`.
 
-**Where the key lives.** The action installs the CLI and your dependencies first, with GitHub's
-identity-token variables removed from those steps, and only then exchanges the identity token for a
-key. The key is a masked step output given to the two steps that run the command line (the deploy
-and the comment); it is never written to `GITHUB_ENV`, so an install script of a dependency cannot
-read it, and `rewindkey deploy` does not pass it, nor the identity-token variables, to your build.
+**Where the key lives.** The exchange is the first step after the guard, before your code or any
+dependency's install script has run in the job, so nothing can redirect the request for GitHub's
+identity token through `GITHUB_ENV`. The action refuses, before sending anything, a request address
+that is not an https address on GitHub's token service (a host under `actions.githubusercontent.com`,
+no credentials, no port); GitHub Enterprise Server is not supported. A branch the server says has no
+preview stops there, before the installs. The key is a masked step output given to the two steps that
+run the command line (the deploy and the comment); it is never written to `GITHUB_ENV`. The action
+then installs the CLI into `$RUNNER_TEMP/rewindkey-cli/unpacked` and your dependencies, with GitHub's
+identity-token variables removed from those steps, and starts node and the CLI in the steps that hold
+the key by absolute paths fixed before any install script ran, so an install script that changes
+`PATH` through `GITHUB_PATH` cannot stand in for them.
+
+What stays: `rewindkey deploy` runs your build in a process that holds the key. It does not pass the
+key, nor the identity-token variables, to the build's children, but the build is your code and is
+trusted with what the key reaches (one deployment, 15 minutes).
 
 ## The check action
 

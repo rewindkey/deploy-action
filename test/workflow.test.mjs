@@ -105,19 +105,26 @@ test("actions/setup-node is pinned by commit in both actions (WF-F2)", () => {
   }
 });
 
-test("the deploy action installs everything before it exchanges, and no install step is given the identity-token variables", () => {
+test("the deploy action exchanges first, before any install or setup step, and a run with no preview stops before the installs (WF-F8)", () => {
   const steps = stepsOf("action.yml");
   const exchange = steps.findIndex((s) => s.id === "exchange");
-  assert.ok(exchange > 0);
-  const installs = steps.map((s, i) => [s, i]).filter(([s]) => s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run));
+  assert.deepEqual(steps.slice(0, exchange).map((s) => s.id), ["guard"], "only the guard runs before the exchange");
+  const after = steps.slice(exchange + 1);
+  const installing = after.filter((s) => (s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run)) || (s.uses && /setup-node/.test(s.uses)));
+  assert.ok(installing.length >= 5, "setup-node, the CLI install, npm ci, npm install and rustup");
+  for (const s of installing) assert.match(s.if ?? "", /steps\.exchange\.outputs\.nokey != 'true'/, `${s.run ?? s.uses} is skipped when the server says no preview`);
+});
+
+test("no install step is given the identity-token variables", () => {
+  const steps = stepsOf("action.yml");
+  const installs = steps.filter((s) => s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run));
   assert.ok(installs.length >= 4, "the CLI install, npm ci, npm install and rustup");
   const tools = stubTools(["npm", "rustup"]);
   const actionPath = mkdtempSync(join(tmpdir(), "action-path-"));
   mkdirSync(join(actionPath, "scripts"));
   const log = join(actionPath, "cli-log");
   writeFileSync(join(actionPath, "scripts", "install-cli.sh"), `#!/bin/sh\necho "install-cli | url=$ACTIONS_ID_TOKEN_REQUEST_URL token=$ACTIONS_ID_TOKEN_REQUEST_TOKEN key=$REWINDKEY_TOKEN" >> "${log}"\n`);
-  for (const [step, index] of installs) {
-    assert.ok(index < exchange, `${step.run} runs before the exchange`);
+  for (const step of installs) {
     const r = runStep(step, { tools, extra: { GITHUB_ACTION_PATH: actionPath } });
     assert.equal(r.status, 0, r.stderr);
   }
@@ -127,9 +134,33 @@ test("the deploy action installs everything before it exchanges, and no install 
   assert.match(seen, /install-cli \|/);
   assert.ok(!seen.includes("actions.example"), seen);
   assert.ok(!seen.includes("request-secret"), seen);
-  // the guard and the exchange are the platform's own code and the only steps before the installs
-  // that are not installs
-  assert.deepEqual(steps.slice(0, exchange).filter((s) => !installs.some(([i]) => i === s)).map((s) => s.id ?? s.uses), ["guard", steps[1].uses]);
+});
+
+test("the steps that hold the key start node and the CLI by absolute paths fixed before any install script ran (WF-F8)", () => {
+  const steps = stepsOf("action.yml");
+  const pin = steps.findIndex((s) => s.id === "pin");
+  const firstInstall = steps.findIndex((s) => s.run && /\b(npm|rustup)\b/.test(s.run));
+  const cliInstall = steps.findIndex((s) => s.run && /install-cli\.sh/.test(s.run));
+  assert.ok(pin > steps.findIndex((s) => s.id === "exchange") && pin < firstInstall && pin < cliInstall);
+  const holders = steps.slice(firstInstall).filter((s) => s.run && /main\.mjs/.test(s.run));
+  assert.deepEqual(holders.map((s) => s.run.trim().split(" ").pop()), ["deploy", "comment", "status"]);
+  for (const s of holders) {
+    // the program, the action's folder and the CLI come from step env set by expressions, which
+    // GITHUB_ENV cannot override and a PATH change cannot reach
+    assert.equal(s.run.trim().split(" ")[0], '"$NODE"');
+    assert.equal(s.env.NODE, "${{ steps.pin.outputs.node }}");
+    assert.equal(s.env.ACTION_PATH, "${{ github.action_path }}");
+    assert.ok(!/\bnode "\$GITHUB_ACTION_PATH|\brewindkey\b\s/.test(s.run), s.run);
+  }
+  for (const s of holders.filter((h) => h.env.REWINDKEY_TOKEN)) {
+    assert.equal(s.env.REWINDKEY_CLI, "${{ runner.temp }}/rewindkey-cli/unpacked/rewindkey");
+  }
+  // the pinned node is what `command -v node` finds when the step runs
+  const out = join(mkdtempSync(join(tmpdir(), "pin-")), "out");
+  writeFileSync(out, "");
+  const r = spawnSync("bash", ["-e", "-c", steps[pin].run], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: out }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(out, "utf8"), /^node=\/.+\/node\n$/);
 });
 
 test("the key is handed to the deploy and comment steps only, as a step output, and never through GITHUB_ENV", () => {
@@ -137,16 +168,37 @@ test("the key is handed to the deploy and comment steps only, as a step output, 
   const holders = steps.filter((s) => Object.keys(s.env).includes("REWINDKEY_TOKEN"));
   assert.equal(holders.length, 2);
   assert.deepEqual(
-    holders.map((s) => s.id ?? s.run.split(" ").pop()),
+    holders.map((s) => s.id ?? s.run.trim().split(" ").pop()),
     ["deploy", "comment"],
   );
   for (const s of holders) assert.equal(s.env.REWINDKEY_TOKEN, "${{ steps.exchange.outputs.key }}");
   // nothing that installs or builds reads it, and no source writes it to the environment file
-  const exchange = steps.findIndex((s) => s.id === "exchange");
-  for (const s of steps.slice(0, exchange)) assert.ok(!JSON.stringify(s).includes("REWINDKEY_TOKEN"), JSON.stringify(s));
+  const firstInstall = steps.findIndex((s) => s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run));
+  for (const s of steps.slice(0, firstInstall)) assert.ok(!JSON.stringify(s).includes("REWINDKEY_TOKEN"), JSON.stringify(s));
   const sources = ["main.mjs", "exchange.mjs"].map((f) => readFileSync(join(root, "src", f), "utf8")).join("\n");
   assert.ok(!/GITHUB_ENV/.test(sources.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")), "no code appends to GITHUB_ENV");
   assert.ok(!readFileSync(join(root, "action.yml"), "utf8").replace(/^\s*#.*$/gm, "").includes("GITHUB_ENV"));
+});
+
+test("the program that holds the key refuses to start a CLI that is not given by an absolute path (WF-F8)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-abs-"));
+  const log = join(dir, "log");
+  writeFileSync(join(dir, "rewindkey"), `#!/bin/sh\necho ran >> "${log}"\n`, { mode: 0o755 });
+  const run = (extra) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [main, "deploy"], { env: { PATH: `${dir}:${process.env.PATH}`, MODE: "deploy", BRANCH: "main", ...extra } });
+      let out = "";
+      child.stdout.on("data", (c) => (out += c));
+      child.on("exit", (code) => resolve({ code, out }));
+    });
+  for (const given of [{}, { REWINDKEY_CLI: "rewindkey" }, { REWINDKEY_CLI: "./rewindkey" }]) {
+    const r = await run(given);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /absolute path/);
+  }
+  assert.equal(existsSync(log), false, "a CLI on PATH was never started");
+  assert.equal((await run({ REWINDKEY_CLI: join(dir, "rewindkey") })).code, 0);
+  assert.equal(readFileSync(log, "utf8"), "ran\n");
 });
 
 test("the CLI the deploy and comment steps start never gets the identity-token variables", async () => {

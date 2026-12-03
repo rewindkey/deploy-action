@@ -302,6 +302,42 @@ test("a key or a token that could inject into the environment file is refused", 
   }
 });
 
+test("the exchange sends the request token only to GitHub's token service; any other host is refused before a request (WF-F8)", async () => {
+  const github = await listen((req, res) => res.end(JSON.stringify({ value: "github.identity.token-abc123" })));
+  try {
+    const refused = [
+      "https://attacker.example/token",
+      "https://actions.githubusercontent.com.attacker.example/token",
+      "https://attacker.example/x.actions.githubusercontent.com",
+      "https://evilactions.githubusercontent.com.example/t",
+      "https://user:pw@run.actions.githubusercontent.com/t",
+      "https://run.actions.githubusercontent.com:8443/t",
+      "http://run.actions.githubusercontent.com/t",
+      "https://ghes.example.com/_services/pipelines/t",
+      "not a url",
+    ];
+    for (const url of refused) {
+      const r = await step("exchange", { REWINDKEY_SERVER: github.url, REWINDKEY_TEAM: "a1", REWINDKEY_APP: "shop", ACTIONS_ID_TOKEN_REQUEST_URL: url, ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-token-xyz" });
+      assert.equal(r.code, 1, url);
+      assert.match(r.out, /token service|not a web address/, url);
+      assert.equal(r.output, "", url);
+    }
+    assert.equal(github.calls.length, 0, "nothing was sent");
+  } finally {
+    github.server.close();
+  }
+});
+
+test("the check of GitHub's token service accepts its hosts", async () => {
+  const { checkTokenServiceUrl } = await import("../src/exchange.mjs");
+  for (const url of [
+    "https://pipelines.actions.githubusercontent.com/abc/_apis/distributedtask/hubs/Actions/plans/1/idtoken?x=1",
+    "https://run-actions-1-azure-eastus.actions.githubusercontent.com/123/idtoken",
+  ]) {
+    assert.equal(checkTokenServiceUrl(url).href, new URL(url).href);
+  }
+});
+
 test("a plain-http server that is not this machine, and a job with no identity token, are refused", async () => {
   const a = await step("exchange", { REWINDKEY_SERVER: "http://api.rewindkey.example", REWINDKEY_TEAM: "a1", ACTIONS_ID_TOKEN_REQUEST_URL: "http://127.0.0.1:1/t", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "x" });
   assert.equal(a.code, 1);

@@ -18,6 +18,29 @@ export function checkServer(server) {
   return url;
 }
 
+/**
+ * GitHub's token service on github.com: a host under actions.githubusercontent.com. Strict by
+ * design (finding WF-F8): the request token is sent only there. A GitHub Enterprise Server host is
+ * not on the list, so the exchange refuses it; supporting one needs its pipelines host named here.
+ */
+const TOKEN_SERVICE_HOST = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+actions\.githubusercontent\.com$/;
+
+/** The request URL parsed and checked: https (plain http only for this machine, the tests' stub), no credentials, no other port, GitHub's token service. */
+export function checkTokenServiceUrl(requestUrl) {
+  let url;
+  try {
+    url = new URL(requestUrl);
+  } catch {
+    throw new Refusal("the identity token request address is not a web address");
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol === "http:" && loopback) return url;
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !TOKEN_SERVICE_HOST.test(url.hostname)) {
+    throw new Refusal("the identity token request address is not GitHub's token service, so no token was requested");
+  }
+  return url;
+}
+
 const DEPLOYMENT = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
@@ -51,6 +74,7 @@ export async function exchange(env, fetchFn, mask) {
   if (!requestUrl || !requestToken) {
     throw new Refusal("the job has no identity token: the workflow needs `permissions: id-token: write`");
   }
+  checkTokenServiceUrl(requestUrl);
   mask(requestToken);
   const aud = audience(server, team);
   const idp = await fetchFn(`${requestUrl}${requestUrl.includes("?") ? "&" : "?"}audience=${encodeURIComponent(aud)}`, {
