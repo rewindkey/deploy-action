@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { guard, Refusal } from "./guard.mjs";
 import { exchange } from "./exchange.mjs";
-import { statusBody } from "./status.mjs";
+import { addressOf, statusBody } from "./status.mjs";
 import { summary } from "./summary.mjs";
 import { commentOf, noPreview, openPullRequests, upsertComment } from "./comment.mjs";
 
@@ -119,7 +119,15 @@ async function run(step) {
       const args = deployArgs(env);
       if (!args) throw new Refusal("nothing to deploy for this run");
       // A deleted branch is named the way a push of it would be: the run is of the default branch.
-      const ran = await cli(args, { environment: env.MODE === "preview-end" ? asPushOf(env.BRANCH) : env });
+      // A deploy's answer is read for the address it serves from, which the status links to; it is
+      // still shown in the job's log as the command wrote it.
+      const deploying = env.MODE === "deploy";
+      const ran = await cli(args, { capture: deploying, environment: env.MODE === "preview-end" ? asPushOf(env.BRANCH) : env });
+      if (deploying) {
+        process.stdout.write(ran.out);
+        const address = ran.code === 0 ? addressOf(ran.out) : null;
+        if (address) output("url", address);
+      }
       // A branch that maps to no environment is not a failure: the push simply deploys nothing.
       if (ran.code === 2 && refusedWith(ran.err, "no_environment")) {
         console.log(`::notice::branch ${env.BRANCH} maps to no environment, so nothing was deployed`);

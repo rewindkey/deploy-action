@@ -115,6 +115,7 @@ runs:
         NODE: ${{ steps.pin.outputs.node }}
         ACTION_PATH: ${{ github.action_path }}
         DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+        TARGET_URL: ${{ steps.deploy.outputs.url }}
         NO_ENVIRONMENT: ${{ steps.deploy.outputs.noenvironment }}
         MODE: ${{ steps.guard.outputs.mode }}
         BRANCH: ${{ steps.guard.outputs.branch }}

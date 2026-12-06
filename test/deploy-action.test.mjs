@@ -574,6 +574,48 @@ test("the status of a branch deploy names the branch", async () => {
   }
 });
 
+test("the status links to the address the deploy serves from, never to anything but a plain https address, and a failure links to the run", async () => {
+  const github = await listen((req, res) => {
+    res.statusCode = 201;
+    res.end("{}");
+  });
+  const send = async (more) => {
+    await step("status", { GITHUB_API_URL: github.url, GITHUB_REPOSITORY: "acme/shop", GITHUB_SHA: "a".repeat(40), GITHUB_TOKEN: "t", GITHUB_RUN_ID: "9", DEPLOY_OUTCOME: "success", MODE: "deploy", BRANCH: "preview/take-x", ...more });
+    return JSON.parse(github.calls.at(-1).body).target_url;
+  };
+  try {
+    assert.equal(await send({ TARGET_URL: "https://shop-take-x.rewindkey.app" }), "https://shop-take-x.rewindkey.app/");
+    const run = "https://github.com/acme/shop/actions/runs/9";
+    assert.equal(await send({}), run);
+    for (const bad of ["http://shop-take-x.rewindkey.app", "https://user:pw@shop-take-x.rewindkey.app", "javascript:alert(1)", "not a url", `https://x.example/${"a".repeat(2100)}`]) {
+      assert.equal(await send({ TARGET_URL: bad }), run, bad);
+    }
+    assert.equal(await send({ TARGET_URL: "https://shop-take-x.rewindkey.app", DEPLOY_OUTCOME: "failure" }), run);
+    assert.equal(await send({ TARGET_URL: "https://shop-take-x.rewindkey.app", NO_ENVIRONMENT: "true" }), run);
+  } finally {
+    github.server.close();
+  }
+});
+
+test("a deploy that succeeded hands its address on as a step output, and shows the answer in the log", async () => {
+  const answer = { deployment: "shop-take-x", response: { preview: { name: "take-x", url: "https://shop-take-x.rewindkey.app" } } };
+  const { cli } = fakeCli(answer);
+  const r = await step("deploy", { MODE: "deploy", BRANCH: "preview/take-x", REWINDKEY_CLI: cli });
+  assert.equal(r.code, 0);
+  assert.match(r.output, /^url=https:\/\/shop-take-x\.rewindkey\.app\/$/m);
+  assert.match(r.out, /shop-take-x/);
+  // A Production deploy has no preview, a failed one has no address worth linking, and an address
+  // that is not https is never an output.
+  const production = fakeCli({ deployment: "shop", response: { deployNumber: 3 } });
+  assert.doesNotMatch((await step("deploy", { MODE: "deploy", BRANCH: "main", REWINDKEY_CLI: production.cli })).output, /url=/);
+  const failing = fakeCli(answer, 3);
+  const failed = await step("deploy", { MODE: "deploy", BRANCH: "preview/take-x", REWINDKEY_CLI: failing.cli });
+  assert.equal(failed.code, 3);
+  assert.doesNotMatch(failed.output, /url=/);
+  const plain = fakeCli({ response: { preview: { url: "http://shop-take-x.rewindkey.app" } } });
+  assert.doesNotMatch((await step("deploy", { MODE: "deploy", BRANCH: "preview/take-x", REWINDKEY_CLI: plain.cli })).output, /url=/);
+});
+
 test("a pull request whose run got no preview key is told so with no command run; a push writes nothing", async () => {
   const github = await listen((req, res) => {
     res.setHeader("content-type", "application/json");

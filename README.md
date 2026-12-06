@@ -66,6 +66,10 @@ A project with neither file runs nothing and passes. The job summary lists each 
 | a pull request from a fork, any other event | skipped with a notice |
 | `pull_request_target` with a head from another repository | refused, no key |
 
+The commit status `Rewindkey preview` links to the address the deploy serves from (the preview's, a
+take's included), which the server states in the deploy's answer and the action reads from it; a
+failed deploy, a Production deploy and a branch that deployed nothing link to the workflow run.
+
 Trigger the workflow on `push` (all branches), `pull_request` (`opened`, `reopened`,
 `ready_for_review`), `delete` and `workflow_dispatch`. Which environment a run on demand may reach is the
 server's rule (the exchange), not the action's.
