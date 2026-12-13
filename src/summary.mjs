@@ -6,8 +6,6 @@ export const CHECK_STEPS = [
   ["typecheck", "TYPECHECK"],
   ["build", "BUILD"],
   ["test", "TEST"],
-  ["cargo check", "CARGO_CHECK"],
-  ["cargo test", "CARGO_TEST"],
 ];
 
 const SIGNS = { success: "passed", failure: "failed", cancelled: "cancelled" };
@@ -20,6 +18,6 @@ export function summary(env) {
     if (!outcome || outcome === "skipped") continue;
     lines.push(`- ${name}: ${SIGNS[outcome] ?? outcome}`);
   }
-  if (lines.length === 0) lines.push("- nothing to check: no package.json and no Cargo.toml");
+  if (lines.length === 0) lines.push("- nothing to check: no package.json");
   return `## Rewindkey check\n\n${lines.join("\n")}\n`;
 }

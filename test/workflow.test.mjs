@@ -110,16 +110,16 @@ test("the deploy action exchanges first, before any install or setup step, and a
   const exchange = steps.findIndex((s) => s.id === "exchange");
   assert.deepEqual(steps.slice(0, exchange).map((s) => s.id), ["guard"], "only the guard runs before the exchange");
   const after = steps.slice(exchange + 1);
-  const installing = after.filter((s) => (s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run)) || (s.uses && /setup-node/.test(s.uses)));
-  assert.ok(installing.length >= 5, "setup-node, the CLI install, npm ci, npm install and rustup");
+  const installing = after.filter((s) => (s.run && /\bnpm\b|install-cli\.sh/.test(s.run)) || (s.uses && /setup-node/.test(s.uses)));
+  assert.ok(installing.length >= 4, "setup-node, the CLI install, npm ci and npm install");
   for (const s of installing) assert.match(s.if ?? "", /steps\.exchange\.outputs\.nokey != 'true'/, `${s.run ?? s.uses} is skipped when the server says no preview`);
 });
 
 test("no install step is given the identity-token variables", () => {
   const steps = stepsOf("action.yml");
-  const installs = steps.filter((s) => s.run && /\b(npm|rustup)\b|install-cli\.sh/.test(s.run));
-  assert.ok(installs.length >= 4, "the CLI install, npm ci, npm install and rustup");
-  const tools = stubTools(["npm", "rustup"]);
+  const installs = steps.filter((s) => s.run && /\bnpm\b|install-cli\.sh/.test(s.run));
+  assert.ok(installs.length >= 3, "the CLI install, npm ci and npm install");
+  const tools = stubTools(["npm"]);
   const actionPath = mkdtempSync(join(tmpdir(), "action-path-"));
   mkdirSync(join(actionPath, "scripts"));
   const log = join(actionPath, "cli-log");
@@ -130,7 +130,6 @@ test("no install step is given the identity-token variables", () => {
   }
   const seen = readFileSync(tools.log, "utf8") + readFileSync(log, "utf8");
   assert.match(seen, /npm ci \|/);
-  assert.match(seen, /rustup target add wasm32-wasip1 \|/);
   assert.match(seen, /install-cli \|/);
   assert.ok(!seen.includes("actions.example"), seen);
   assert.ok(!seen.includes("request-secret"), seen);
@@ -139,7 +138,7 @@ test("no install step is given the identity-token variables", () => {
 test("the steps that hold the key start node and the CLI by absolute paths fixed before any install script ran (WF-F8)", () => {
   const steps = stepsOf("action.yml");
   const pin = steps.findIndex((s) => s.id === "pin");
-  const firstInstall = steps.findIndex((s) => s.run && /\b(npm|rustup)\b/.test(s.run));
+  const firstInstall = steps.findIndex((s) => s.run && /\bnpm\b/.test(s.run));
   const cliInstall = steps.findIndex((s) => s.run && /install-cli\.sh/.test(s.run));
   assert.ok(pin > steps.findIndex((s) => s.id === "exchange") && pin < firstInstall && pin < cliInstall);
   const holders = steps.slice(firstInstall).filter((s) => s.run && /main\.mjs/.test(s.run));
@@ -225,13 +224,13 @@ test("the check action: fixed step names, no key and no identity token, nothing 
     assert.ok(!text.replace(/^\s*#.*$/gm, "").includes(word), word);
   }
   const names = stepsOf("check/action.yml").map((s) => s.name).filter(Boolean);
-  assert.deepEqual(names, ["install", "install", "install rewindkey", "typecheck", "build", "test", "cargo check", "cargo test"]);
+  assert.deepEqual(names, ["install", "install", "install rewindkey", "typecheck", "build", "test"]);
   const steps = stepsOf("check/action.yml");
   const order = ["typecheck", "build", "test"].map((n) => steps.findIndex((s) => s.name === n));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   // every step that runs the project's code runs without the identity-token variables
   for (const s of steps.filter((s) => s.run && s.name && s.name !== "summary")) {
-    for (const line of s.run.trim().split("\n").filter((l) => /\b(npm|cargo|rustup|install-cli)\b/.test(l) && !/^(locked=|if )/.test(l))) {
+    for (const line of s.run.trim().split("\n").filter((l) => /\b(npm|install-cli)\b/.test(l))) {
       assert.match(line, /^env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN /, line);
     }
   }
@@ -263,28 +262,12 @@ test("the check's scripts: a missing script passes, a failing one fails its own 
   assert.equal(runStep(checkStep("test"), { tools, cwd: probe }).status, 0);
 });
 
-test("the check's Rust steps: cargo check for wasm32-wasip1 over all targets, then cargo test on the host, locked when there is a lockfile", () => {
-  const tools = stubTools(["rustup", "cargo"]);
-  const withLock = mkdtempSync(join(tmpdir(), "rust-"));
-  writeFileSync(join(withLock, "Cargo.lock"), "");
-  const without = mkdtempSync(join(tmpdir(), "rust-"));
-  for (const [cwd, locked] of [[withLock, " --locked"], [without, ""]]) {
-    writeFileSync(tools.log, "");
-    assert.equal(runStep(checkStep("cargo check"), { tools, cwd }).status, 0);
-    assert.equal(runStep(checkStep("cargo test"), { tools, cwd }).status, 0);
-    const lines = readFileSync(tools.log, "utf8").trim().split("\n").map((l) => l.split(" | ")[0]);
-    assert.deepEqual(lines, ["rustup target add wasm32-wasip1", `cargo check --target wasm32-wasip1 --all-targets${locked}`, `cargo test${locked}`]);
-  }
-  const failing = stubTools(["rustup", "cargo"], { failing: ["cargo"] });
-  assert.notEqual(runStep(checkStep("cargo test"), { tools: failing, cwd: without }).status, 0);
-});
-
 test("the check's summary names each step that ran and none that was skipped", async () => {
   const dir = mkdtempSync(join(tmpdir(), "summary-"));
   const file = join(dir, "summary.md");
   writeFileSync(file, "");
   await new Promise((resolve) => {
-    const child = spawn(process.execPath, [main, "summary"], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: file, INSTALL: "success", INSTALL_WITHOUT_LOCKFILE: "skipped", TYPECHECK: "success", BUILD: "skipped", TEST: "failure", CARGO_CHECK: "", CARGO_TEST: "skipped" } });
+    const child = spawn(process.execPath, [main, "summary"], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: file, INSTALL: "success", INSTALL_WITHOUT_LOCKFILE: "skipped", TYPECHECK: "success", BUILD: "skipped", TEST: "failure" } });
     child.on("exit", resolve);
   });
   assert.equal(readFileSync(file, "utf8"), "## Rewindkey check\n\n- install: passed\n- typecheck: passed\n- test: failed\n");

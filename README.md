@@ -51,10 +51,8 @@ identity token (the job needs `contents: read` only) and holds no key:
 | `install` | `package.json` | `npm ci` with a lockfile, `npm install` without one |
 | `install rewindkey` | always | the verified CLI install, so a `build` script may call `rewindkey build` |
 | `typecheck`, `build`, `test` | `package.json` | `npm run --if-present <script>`, each its own step: a missing script passes, a failing one is red and named |
-| `cargo check` | `Cargo.toml` | `cargo check --target wasm32-wasip1 --all-targets` (`--locked` with a `Cargo.lock`) |
-| `cargo test` | `Cargo.toml` | `cargo test` on the runner's own machine |
 
-A project with neither file runs nothing and passes. The job summary lists each step that ran.
+A project without a `package.json` runs nothing and passes. The job summary lists each step that ran.
 
 | Event | What happens |
 |---|---|

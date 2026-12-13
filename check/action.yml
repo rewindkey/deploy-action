@@ -1,5 +1,5 @@
 name: Rewindkey check
-description: Run a project's own checks (typecheck, build and test scripts, or cargo check and cargo test) before a deploy. Asks for no identity token and deploys nothing
+description: Run a project's own checks (its typecheck, build and test scripts) before a deploy. Asks for no identity token and deploys nothing
 author: Rewindkey
 inputs:
   cli-version:
@@ -55,24 +55,6 @@ runs:
       if: hashFiles('package.json') != ''
       shell: bash
       run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN npm run --if-present test
-    - name: cargo check
-      id: cargo-check
-      if: hashFiles('Cargo.toml') != ''
-      shell: bash
-      run: |
-        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN rustup target add wasm32-wasip1
-        locked=""
-        if [ -f Cargo.lock ]; then locked="--locked"; fi
-        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN cargo check --target wasm32-wasip1 --all-targets $locked
-    - name: cargo test
-      id: cargo-test
-      if: hashFiles('Cargo.toml') != ''
-      shell: bash
-      # On the runner's own target: the starters are `rlib` as well as `cdylib`.
-      run: |
-        locked=""
-        if [ -f Cargo.lock ]; then locked="--locked"; fi
-        env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN cargo test $locked
     # One line per step in the job summary; the step names above are fixed so the log tool can
     # name the failing one (docs/workflow/ spec-1 section 3).
     - if: always()
@@ -83,6 +65,4 @@ runs:
         TYPECHECK: ${{ steps.typecheck.outcome }}
         BUILD: ${{ steps.build.outcome }}
         TEST: ${{ steps.test.outcome }}
-        CARGO_CHECK: ${{ steps.cargo-check.outcome }}
-        CARGO_TEST: ${{ steps.cargo-test.outcome }}
       run: node "$GITHUB_ACTION_PATH/../src/main.mjs" summary
